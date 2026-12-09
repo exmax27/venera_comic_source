@@ -7,12 +7,12 @@ class Wnacg extends ComicSource {
     // unique id of the source
     key = "wnacg"
 
-    version = "1.1.1"
+    version = "1.1.2"
 
     minAppVersion = "1.0.0"
 
     // update url
-    url = "https://cdn.jsdelivr.net/gh/exmax27/venera_comic_source@main/%E7%B4%B3%E5%A3%AB%E6%BC%AB%E7%95%AB.js"
+    url = "https://cdn.jsdelivr.net/gh/exmax27/venera_comic_source@main/wnacg.js"
 
     // 内置线路，取自发布页 https://wnacglink.com/config.json 的 sites（2026-12）。
     // 必须在没刷新过域名列表时也能直接用，否则 baseUrl 抛错、设置页也建不出来
