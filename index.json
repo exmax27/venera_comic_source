@@ -1,23 +1,30 @@
 [
   {
     "name": "紳士漫畫",
-    "fileName": "wnacg.js",
+    "fileName": "wnacg-1.1.2.js",
     "key": "wnacg",
     "version": "1.1.2",
     "description": "紳士漫畫"
   },
   {
     "name": "nhentai",
-    "fileName": "nhentai.js",
+    "fileName": "nhentai-1.2.0.js",
     "key": "nhentai",
     "version": "1.2.0",
     "description": "nhentai"
   },
   {
     "name": "H-Comic",
-    "fileName": "hcomic.js",
+    "fileName": "hcomic-1.2.0.js",
     "key": "hcomic",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "description": "H-Comic"
+  },
+  {
+    "name": "Komiic",
+    "fileName": "komiic-1.1.0.js",
+    "key": "Komiic",
+    "version": "1.1.0",
+    "description": "Komiic"
   }
 ]

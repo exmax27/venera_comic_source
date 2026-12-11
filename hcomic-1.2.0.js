@@ -5,7 +5,7 @@ class HComic extends ComicSource {
     // Unique id of the source
     key = "hcomic"
 
-    version = "1.1.0"
+    version = "1.2.0"
 
     minAppVersion = "1.6.0"
 
@@ -389,69 +389,162 @@ class HComic extends ComicSource {
         enableTagsTranslate: false
     }
 
-    /**
-     * 收藏功能：h-comic.com 的页面无法实测，这里按 Venera favorites 契约提供
-     * 基于站点 /favorites 页和 cookie 的保守实现。
-     * 注意：未登录或端点不存在时抛中文错误，绝不抛 "Login expired"。
-     */
-    favorites = {
-        multiFolder: false,
-        isOldToNewSort: false,
+    favorites = (() => {
+        const self = this;
+        const helpers = {};
 
-        // 收藏页返回 SvelteKit data，取其中的 comics 字段
-        loadComics: async (page, folder) => {
-            let html = await this.getHtml(this.baseUrl + "/favorites?page=" + (page || 1))
-            let data = this.extractData(html)
-            let comics = []
-            if (data && Array.isArray(data.comics)) {
-                comics = data.comics.map(c => this.parseComic(c))
+        helpers.libraryHeaders = async () => {
+            const headers = {
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                "Referer": self.baseUrl + "/",
             }
-            if (comics.length === 0 && /login|登錄|登入|register|註冊/i.test(html)) {
-                throw "未登入或登入已失效，請先登入 h-comic"
-            }
-            let maxPage = this.extractMaxPage(html) || page || 1
-            return { comics, maxPage }
-        },
-
-        // 从收藏列表判断某部漫画是否已收藏；multiFolder=false 时仅返回默认分组
-        loadFolders: async (comicId) => {
-            let html = await this.getHtml(this.baseUrl + "/favorites")
-            let data = this.extractData(html)
-            let folders = {}
-            let favorited = []
-            if (data && Array.isArray(data.comics)) {
-                folders["default"] = "默认收藏"
-                let target = String(comicId || "").split("|")[0]
-                if (data.comics.some(c => String(c.id) === target)) {
-                    favorited.push("default")
+            let cookies = []
+            try { cookies = await Network.getCookies(self.baseUrl) || [] } catch (e) {}
+            const pairs = []
+            for (let c of cookies) {
+                if (!c || !c.name) continue
+                let name = String(c.name)
+                if (!/^(token|access[_-]?token|jwt|auth|authorization|session|__secure-|__host-)/i.test(name)) continue
+                let value = c.value == null ? "" : String(c.value).trim()
+                if (!value) continue
+                try { value = decodeURIComponent(value) } catch (e) {}
+                if (name.toLowerCase() === "authorization") {
+                    headers["Authorization"] = /^(Bearer|Basic|Token|JWT|User|Key)\s+/i.test(value) ? value : "Bearer " + value
+                } else {
+                    pairs.push(name + "=" + value)
+                    if (/^(token|access[_-]?token|jwt|auth_token)$/i.test(name) && !headers["Authorization"]) headers["Authorization"] = "Bearer " + value
                 }
             }
-            return { folders, favorited }
-        },
-
-        addFolder: async (name) => {
-            throw "h-comic 暂不支持自定义收藏分组"
-        },
-
-        deleteFolder: async (folderId) => {
-            throw "h-comic 暂不支持自定义收藏分组"
-        },
-
-        // Venera 只传 comicId/folderId/isAdding，favoriteId 恒为 undefined。
-        addOrDelFavorite: async (comicId, folderId, isAdding, favoriteId) => {
-            let id = String(comicId || "").split("|")[0]
-            let url = this.baseUrl + "/api/favorite/" + encodeURIComponent(id)
-            let res = await Network.fetch(url, {
-                method: isAdding ? "POST" : "DELETE",
-                headers: {
-                    "Accept": "application/json",
-                    "User-Agent": "Mozilla/5.0",
-                },
-            })
-            if (!res.ok && res.status !== 200) {
-                throw isAdding ? "加入收藏失败，请确认已登录" : "移除收藏失败，请确认已登录"
+            if (pairs.length && !headers["Cookie"]) headers["Cookie"] = pairs.join("; ")
+            if (!headers["Authorization"]) {
+                let token = ""
+                try { token = self.loadData("accessToken") || self.loadData("token") || "" } catch (e) {}
+                if (token) headers["Authorization"] = "Bearer " + String(token).replace(/^Bearer\s+/i, "")
             }
-            return "ok"
-        },
-    }
+            return headers
+        };
+
+        helpers.libraryRequest = async (path, options) => {
+            const url = self.baseUrl + path
+            const headers = await helpers.libraryHeaders()
+            const res = await Network.fetch(url, {
+                method: options && options.method || "GET",
+                headers: headers,
+                body: options && options.body ? JSON.stringify(options.body) : undefined,
+            })
+            if (!res || !(res.ok || res.status === 200)) throw "未登入或登入已失效，請先登入 h-comic"
+            let json = null
+            try { json = await res.json() } catch (e) { json = null }
+            if (json && json.ret === false) throw "未登入或登入已失效，請先登入 h-comic"
+            return json
+        };
+
+        helpers.libraryItems = (json) => {
+            if (!json) return null
+            let raw = json
+            if (Array.isArray(json.data)) raw = json.data
+            else if (json.data && Array.isArray(json.data.items)) raw = json.data.items
+            else if (json.items) raw = json.items
+            return Array.isArray(raw) ? raw : null
+        };
+
+        helpers.libraryComicId = (item) => {
+            if (!item) return null
+            let id = item.comicId || item.comic_id || item.id
+            if (id === undefined || id === null) return null
+            if (item.comicSlug || item.slug) return id + "|" + (item.comicSlug || item.slug)
+            return String(id)
+        };
+
+        helpers.parseLibraryComic = (item) => {
+            let cid = helpers.libraryComicId(item)
+            if (!cid) return null
+            let title = item.comicTitle || item.title || item.comicSlug || item.slug || "Untitled"
+            return new Comic({
+                id: String(cid),
+                title: title,
+                subTitle: item.author || "",
+                cover: item.coverImage || item.cover || item.thumbnail || "",
+                tags: item.status ? [String(item.status)] : [],
+                description: "",
+                updateTime: item.updatedAt || null,
+            })
+        };
+
+        helpers.findLibraryItem = async (comicId) => {
+            let target = String(comicId || "").split("|")[0]
+            const json = await helpers.libraryRequest("/api/library?status=FAVORITE")
+            const items = helpers.libraryItems(json) || []
+            for (let item of items) {
+                if (String(helpers.libraryComicId(item)).split("|")[0] === target) return item
+            }
+            return null
+        };
+
+        return {
+            multiFolder: false,
+            isOldToNewSort: false,
+            libraryHeaders: helpers.libraryHeaders,
+            libraryRequest: helpers.libraryRequest,
+            libraryItems: helpers.libraryItems,
+            libraryComicId: helpers.libraryComicId,
+            parseLibraryComic: helpers.parseLibraryComic,
+            findLibraryItem: helpers.findLibraryItem,
+
+            loadComics: async (page, folder) => {
+                const json = await helpers.libraryRequest("/api/library?status=FAVORITE")
+                const items = helpers.libraryItems(json)
+                if (!items) throw "收藏夹读取失败，请确认已登录 h-comic"
+                const comics = []
+                for (let item of items) {
+                    const c = helpers.parseLibraryComic(item)
+                    if (c) comics.push(c)
+                }
+                return { comics, maxPage: 1 }
+            },
+
+            loadFolders: async (comicId) => {
+                const json = await helpers.libraryRequest("/api/library?status=FAVORITE")
+                const items = helpers.libraryItems(json) || []
+                const folders = {}
+                if (items.length > 0) folders["default"] = "默认收藏"
+                const favorited = []
+                if (comicId) {
+                    const target = String(comicId).split("|")[0]
+                    if (items.some(item => String(helpers.libraryComicId(item)).split("|")[0] === target)) favorited.push("default")
+                }
+                return { folders, favorited }
+            },
+
+            addFolder: async (name) => {
+                throw "h-comic 暂不支持自定义收藏分组"
+            },
+
+            deleteFolder: async (folderId) => {
+                throw "h-comic 暂不支持自定义收藏分组"
+            },
+
+            addOrDelFavorite: async (comicId, folderId, isAdding, favoriteId) => {
+                const id = String(comicId || "").split("|")[0]
+                if (!id) return "ok"
+                if (isAdding) {
+                    await helpers.libraryRequest("/api/library/status", {
+                        method: "POST",
+                        body: { comicId: Number(id) || id, status: "FAVORITE" },
+                    })
+                    return "ok"
+                }
+                const item = await helpers.findLibraryItem(id)
+                if (!item) return "ok"
+                const fid = String(helpers.libraryComicId(item)).split("|")[0]
+                await helpers.libraryRequest("/api/library/status", {
+                    method: "POST",
+                    body: { comicId: Number(fid) || fid, status: null },
+                })
+                return "ok"
+            },
+        }
+    })();
 }
