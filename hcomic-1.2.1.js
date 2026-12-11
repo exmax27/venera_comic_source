@@ -5,7 +5,7 @@ class HComic extends ComicSource {
     // Unique id of the source
     key = "hcomic"
 
-    version = "1.2.0"
+    version = "1.2.1"
 
     minAppVersion = "1.6.0"
 
@@ -14,42 +14,41 @@ class HComic extends ComicSource {
 
     baseUrl = "https://h-comic.com"
 
-    // 站点是否提供账号系统尚未确认（h-comic.com 的页面在当前网络环境下无法实测），
-    // 这里提供网页登录入口：若能登录，onLoginSuccess 会把 Cookie 落到整个域下，
-    // 供后续收藏接口复用；若实际不支持，用户看到登录失败也不会影响其他功能。
     account = {
-        loginWithWebview: {
-            url: "https://h-comic.com/login",
-            checkStatus: (url, title) => {
-                let u = String(url || "").split("#")[0].split("?")[0]
-                let t = String(title || "").trim().toLowerCase()
-                // 仍停在登录/注册页不算成功
-                if (/\/(login|register|signin|signup)\/?$/i.test(u)) return false
-                if (/(login|register|sign\s*in|sign\s*up|登錄|登入|註冊|注册)/i.test(t)) return false
-                // 到达站内页面（含首页、用户页、收藏页）即视为已登录
-                return u.startsWith(this.baseUrl) || u.startsWith("https://h-comic.link")
-            },
-            onLoginSuccess: async () => {
+        // 原网页登录入口返回 404，已移除；改为粘贴浏览器 Cookie 登录，收藏功能继续使用同一 Cookie。
+        loginWithCookies: {
+            fields: ["Cookie"],
+            validate: async (cookies) => {
+                const raw = Array.isArray(cookies) ? cookies[0] : cookies
+                let value = String(raw == null ? "" : raw).trim()
+                if (!value) return false
+                if (/^cookie\s*:/i.test(value)) value = value.replace(/^cookie\s*:\s*/i, "")
+                const pairs = []
+                for (const part of value.split(";")) {
+                    const p = part.trim()
+                    if (!p || p.indexOf("=") < 0) continue
+                    const idx = p.indexOf("=")
+                    const name = p.slice(0, idx).trim()
+                    let v = p.slice(idx + 1).trim()
+                    if (!name || !v) continue
+                    try { v = decodeURIComponent(v) } catch (e) {}
+                    pairs.push(new Cookie({ name: name, value: v, domain: ".h-comic.com" }))
+                }
+                if (!pairs.length) return false
+                await sendMessage({ method: "cookie", function: "delete", url: this.baseUrl })
+                await sendMessage({ method: "cookie", function: "set", url: this.baseUrl, cookies: pairs })
                 try {
-                    let cookies = await Network.getCookies(this.baseUrl)
-                    for (let c of cookies || []) {
-                        if (!c || !c.name) continue
-                        Network.setCookies([new Cookie({
-                            name: c.name,
-                            value: c.value,
-                            domain: ".h-comic.com",
-                        })])
-                    }
+                    const res = await Network.get(this.baseUrl + "/api/library?status=FAVORITE", { "Accept": "application/json" })
+                    return !!res && res.status === 200 && !/\blogin\b|登入|登錄/i.test(String(res.body || "").slice(0, 1000))
                 } catch (e) {
-                    // 个别 WebView 不允许读 Cookie，保持原样即可
+                    return false
                 }
             },
         },
-        logout: () => {
-            Network.deleteCookies("https://h-comic.com")
-            Network.deleteCookies("https://h-comic.link")
+        logout: async () => {
+            await sendMessage({ method: "cookie", function: "delete", url: "https://h-comic.com" })
+            await sendMessage({ method: "cookie", function: "delete", url: "https://h-comic.link" })
         },
-        registerWebsite: "https://h-comic.com/register",
     }
 
     /**
